@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/dist/
+*.log
+.eslintcache
+.DS_Store
+Thumbs.db
+.test-build/
+iframe/hook.html

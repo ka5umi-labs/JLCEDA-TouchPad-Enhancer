@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>触控板增强设置</title>
+<style>
+	:root {
+		color-scheme: light dark;
+		--bg: #f7f8fa;
+		--fg: #1f2328;
+		--muted: #666e7a;
+		--line: #e3e6ea;
+		--card: #ffffff;
+		--accent: #2f6fed;
+		--accent-soft: #e8f0fe;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #1b1f24;
+			--fg: #e6e9ed;
+			--muted: #9aa4b0;
+			--line: #2d333a;
+			--card: #22272d;
+			--accent: #5b8def;
+			--accent-soft: #24304a;
+		}
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		padding: 18px 20px 96px;
+		background: var(--bg);
+		color: var(--fg);
+		font: 13px/1.6 "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+	}
+	h1 { font-size: 16px; margin: 0 0 4px; font-weight: 600; }
+	.sub { color: var(--muted); font-size: 12px; margin-bottom: 18px; }
+	section {
+		background: var(--card);
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		padding: 14px 16px;
+		margin-bottom: 12px;
+	}
+	h2 {
+		font-size: 12px;
+		margin: 0 0 12px;
+		color: var(--muted);
+		font-weight: 600;
+		letter-spacing: .04em;
+		text-transform: uppercase;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 7px 0;
+	}
+	.row + .row { border-top: 1px solid var(--line); }
+	.label { flex: 1; min-width: 0; }
+	.label .name { display: block; }
+	.label .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
+	input[type="range"] { width: 156px; accent-color: var(--accent); }
+	.val {
+		width: 52px;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+		color: var(--muted);
+		font-size: 12px;
+	}
+	select {
+		padding: 4px 8px;
+		border: 1px solid var(--line);
+		border-radius: 5px;
+		background: var(--card);
+		color: var(--fg);
+		font-size: 12px;
+	}
+	input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
+	.switch { position: relative; width: 40px; height: 22px; flex: 0 0 auto; }
+	.switch input { opacity: 0; width: 0; height: 0; }
+	.slider {
+		position: absolute; inset: 0;
+		background: var(--line);
+		border-radius: 999px;
+		cursor: pointer;
+		transition: background .18s;
+	}
+	.slider::before {
+		content: "";
+		position: absolute;
+		width: 16px; height: 16px;
+		left: 3px; top: 3px;
+		background: #fff;
+		border-radius: 50%;
+		transition: transform .18s;
+		box-shadow: 0 1px 3px rgba(0,0,0,.25);
+	}
+	.switch input:checked + .slider { background: var(--accent); }
+	.switch input:checked + .slider::before { transform: translateX(18px); }
+	.footer {
+		position: fixed;
+		left: 0; right: 0; bottom: 0;
+		padding: 12px 20px;
+		background: var(--card);
+		border-top: 1px solid var(--line);
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	button {
+		font: inherit;
+		padding: 6px 16px;
+		border-radius: 6px;
+		border: 1px solid var(--line);
+		background: var(--card);
+		color: var(--fg);
+		cursor: pointer;
+	}
+	button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+	button:hover { filter: brightness(.97); }
+	.status { flex: 1; color: var(--muted); font-size: 12px; }
+	.status.ok { color: #1a7f37; }
+	.status.warn { color: #bf6b00; }
+	details.adv summary {
+		cursor: pointer;
+		color: var(--muted);
+		font-size: 12px;
+		padding: 6px 0;
+		user-select: none;
+	}
+</style>
+</head>
+<body>
+	<h1>触控板增强</h1>
+	<div class="sub">让双指平移和捏合缩放连续跟手，而不是一格一格地跳。</div>
+
+	<section>
+		<div class="row">
+			<div class="label">
+				<span class="name">启用增强</span>
+				<span class="hint">关闭后完全交还原生滚轮行为</span>
+			</div>
+			<label class="switch">
+				<input type="checkbox" id="enabled" />
+				<span class="slider"></span>
+			</label>
+		</div>
+	</section>
+
+	<section>
+		<h2>双指平移</h2>
+		<div class="row">
+			<div class="label">
+				<span class="name">启用平移</span>
+				<span class="hint">双指上下左右滑动图纸</span>
+			</div>
+			<label class="switch">
+				<input type="checkbox" id="panEnabled" />
+				<span class="slider"></span>
+			</label>
+		</div>
+		<div class="row">
+			<div class="label">
+				<span class="name">灵敏度</span>
+				<span class="hint">手指滑动同样距离，图纸移动多少</span>
+			</div>
+			<input type="range" id="panSensitivity" min="0.2" max="3" step="0.05" />
+			<span class="val" id="panSensitivityVal"></span>
+		</div>
+		<div class="row">
+			<div class="label">
+				<span class="name">方向</span>
+				<span class="hint">自然 = 手指推的是图纸本身</span>
+			</div>
+			<select id="panDirection">
+				<option value="natural">自然</option>
+				<option value="inverted">反向</option>
+			</select>
+		</div>
+	</section>
+
+	<section>
+		<h2>捏合缩放</h2>
+		<div class="row">
+			<div class="label">
+				<span class="name">启用缩放</span>
+				<span class="hint">双指张开放大、收拢缩小</span>
+			</div>
+			<label class="switch">
+				<input type="checkbox" id="zoomEnabled" />
+				<span class="slider"></span>
+			</label>
+		</div>
+		<div class="row">
+			<div class="label">
+				<span class="name">灵敏度</span>
+				<span class="hint">缩放快慢</span>
+			</div>
+			<input type="range" id="zoomSensitivity" min="0.2" max="3" step="0.05" />
+			<span class="val" id="zoomSensitivityVal"></span>
+		</div>
+		<div class="row">
+			<div class="label">
+				<span class="name">方向</span>
+				<span class="hint">若与直觉相反可切换</span>
+			</div>
+			<select id="zoomDirection">
+				<option value="natural">自然</option>
+				<option value="inverted">反向</option>
+			</select>
+		</div>
+		<div class="row">
+			<div class="label">
+				<span class="name">缩放方式</span>
+				<span class="hint">连续缩放卡顿或太快时，改成分档</span>
+			</div>
+			<select id="zoomMode">
+				<option value="continuous">连续</option>
+				<option value="stepped">分档（每次一格）</option>
+			</select>
+		</div>
+	</section>
+
+	<section>
+		<h2>手感</h2>
+		<div class="row">
+			<div class="label">
+				<span class="name">平滑度</span>
+				<span class="hint">越高越顺，过高会有拖尾</span>
+			</div>
+			<input type="range" id="smoothing" min="0" max="0.95" step="0.05" />
+			<span class="val" id="smoothingVal"></span>
+		</div>
+		<div class="row">
+			<div class="label">
+				<span class="name">轴锁定</span>
+				<span class="hint">上下滑动时抑制左右抖动</span>
+			</div>
+			<label class="switch">
+				<input type="checkbox" id="axisLock" />
+				<span class="slider"></span>
+			</label>
+		</div>
+	</section>
+
+	<section>
+		<details class="adv">
+			<summary>高级与排查</summary>
+			<div class="row">
+				<div class="label">
+					<span class="name">只在画布上接管</span>
+					<span class="hint">工程树、库列表等区域保持原生滚动</span>
+				</div>
+				<label class="switch">
+					<input type="checkbox" id="canvasOnly" />
+					<span class="slider"></span>
+				</label>
+			</div>
+			<div class="row">
+				<div class="label">
+					<span class="name">鼠标滚轮保持原样</span>
+					<span class="hint">识别为鼠标滚轮时不接管，沿用 EDA 自带行为</span>
+				</div>
+				<label class="switch">
+					<input type="checkbox" id="mouseWheelPassthrough" />
+					<span class="slider"></span>
+				</label>
+			</div>
+			<div class="row">
+				<div class="label">
+					<span class="name">X 轴反向</span>
+					<span class="hint">单独反转水平方向</span>
+				</div>
+				<label class="switch">
+					<input type="checkbox" id="panInvertX" />
+					<span class="slider"></span>
+				</label>
+			</div>
+			<div class="row">
+				<div class="label">
+					<span class="name">Y 轴反向</span>
+					<span class="hint">单独反转垂直方向</span>
+				</div>
+				<label class="switch">
+					<input type="checkbox" id="panInvertY" />
+					<span class="slider"></span>
+				</label>
+			</div>
+			<div class="row">
+				<div class="label">
+					<span class="name">调试日志</span>
+					<span class="hint">在系统日志中输出详细信息</span>
+				</div>
+				<label class="switch">
+					<input type="checkbox" id="debug" />
+					<span class="slider"></span>
+				</label>
+			</div>
+		</details>
+	</section>
+
+	<div class="footer">
+		<div class="status" id="status">就绪</div>
+		<button id="reset">恢复默认</button>
+		<button class="primary" id="save">保存并应用</button>
+	</div>
+
+<script>
+/* 与主进程共享的配置契约（与 src/core/config.ts 保持一致） */
+const STORAGE_KEY = 'touchpad_enhancer_config_v1';
+const TOPIC_CONFIG_CHANGED = 'touchpad_enhancer:config-changed';
+
+const DEFAULTS = {
+	enabled: true,
+	panEnabled: true,
+	panSensitivity: 1,
+	panDirection: 'natural',
+	panInvertX: false,
+	panInvertY: false,
+	zoomEnabled: true,
+	zoomSensitivity: 1,
+	zoomDirection: 'natural',
+	zoomMode: 'continuous',
+	smoothing: 0.65,
+	maxFrameMs: 50,
+	axisLock: true,
+	axisLockRatio: 0.35,
+	canvasOnly: true,
+	mouseWheelPassthrough: true,
+	debug: false,
+};
+
+const BOOL_KEYS = ['enabled','panEnabled','panInvertX','panInvertY','zoomEnabled','axisLock','canvasOnly','mouseWheelPassthrough','debug'];
+const NUM_KEYS = ['panSensitivity','zoomSensitivity','smoothing'];
+const STR_KEYS = ['panDirection','zoomDirection','zoomMode'];
+
+const statusEl = document.getElementById('status');
+
+function setStatus(text, cls) {
+	statusEl.textContent = text;
+	statusEl.className = 'status' + (cls ? ' ' + cls : '');
+}
+
+/** 读取配置：主进程写入 authorization 的 storage */
+function loadConfig() {
+	try {
+		if (typeof eda !== 'undefined' && eda.sys_Storage) {
+			const raw = eda.sys_Storage.getExtensionUserConfig(STORAGE_KEY);
+			if (raw && typeof raw === 'object') {
+				return Object.assign({}, DEFAULTS, raw);
+			}
+			if (typeof raw === 'string') {
+				try { return Object.assign({}, DEFAULTS, JSON.parse(raw)); } catch (e) {}
+			}
+		}
+	} catch (e) {}
+	return Object.assign({}, DEFAULTS);
+}
+
+function fillForm(cfg) {
+	for (const k of BOOL_KEYS) {
+		const el = document.getElementById(k);
+		if (el) el.checked = !!cfg[k];
+	}
+	for (const k of NUM_KEYS) {
+		const el = document.getElementById(k);
+		if (el) el.value = cfg[k];
+	}
+	for (const k of STR_KEYS) {
+		const el = document.getElementById(k);
+		if (el) el.value = cfg[k];
+	}
+	updateAllLabels();
+}
+
+function readForm() {
+	const cfg = Object.assign({}, DEFAULTS);
+	for (const k of BOOL_KEYS) {
+		const el = document.getElementById(k);
+		if (el) cfg[k] = el.checked;
+	}
+	for (const k of NUM_KEYS) {
+		const el = document.getElementById(k);
+		if (el) {
+			const v = parseFloat(el.value);
+			if (Number.isFinite(v)) cfg[k] = v;
+		}
+	}
+	for (const k of STR_KEYS) {
+		const el = document.getElementById(k);
+		if (el) cfg[k] = el.value;
+	}
+	return cfg;
+}
+
+function updateAllLabels() {
+	const pct = (id, suffix) => {
+		const el = document.getElementById(id);
+		const out = document.getElementById(id + 'Val');
+		if (el && out) out.textContent = (suffix === '%' ? Math.round(el.value * 100) + '%' : (+el.value).toFixed(2));
+	};
+	pct('panSensitivity');
+	pct('zoomSensitivity');
+	pct('smoothing', '%');
+}
+
+async function save() {
+	const cfg = readForm();
+	try {
+		if (typeof eda !== 'undefined' && eda.sys_Storage) {
+			await eda.sys_Storage.setExtensionUserConfig(STORAGE_KEY, cfg);
+			// 通知主进程重新读取并应用
+			try { eda.sys_MessageBus.publish(TOPIC_CONFIG_CHANGED, { at: Date.now() }); } catch (e) {}
+			setStatus('已保存并应用', 'ok');
+			setTimeout(() => setStatus('就绪'), 2200);
+			return;
+		}
+	} catch (e) {
+		setStatus('保存失败：' + (e && e.message ? e.message : e), 'warn');
+		return;
+	}
+	setStatus('保存失败：扩展环境不可用', 'warn');
+}
+
+document.getElementById('save').addEventListener('click', save);
+
+document.getElementById('reset').addEventListener('click', () => {
+	fillForm(Object.assign({}, DEFAULTS));
+	setStatus('已载入默认值，点「保存并应用」生效', 'warn');
+});
+
+for (const id of NUM_KEYS) {
+	const el = document.getElementById(id);
+	if (el) el.addEventListener('input', updateAllLabels);
+}
+
+fillForm(loadConfig());
+</script>
+</body>
+</html>

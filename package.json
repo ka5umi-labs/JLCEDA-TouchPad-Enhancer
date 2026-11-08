@@ -1,0 +1,29 @@
+{
+	"name": "jlceda-touchpad-enhancer",
+	"type": "module",
+	"version": "0.4.0",
+	"description": "嘉立创EDA专业版触控板手势优化扩展 — 平滑双指平移与捏合缩放",
+	"author": "JLCEDA TouchPad Enhancer",
+	"license": "Apache-2.0",
+	"engines": {
+		"node": ">=20.17.0"
+	},
+	"scripts": {
+		"compile": "rimraf ./dist/ && ts-node ./config/esbuild.prod.ts",
+		"build": "npm run compile && ts-node ./build/packaged.ts",
+		"watch": "ts-node ./config/esbuild.prod.ts --watch",
+		"test": "esbuild test/engine.test.ts --bundle --platform=node --format=esm --outfile=.test-build/engine.test.mjs --log-level=warning && node --test .test-build/engine.test.mjs"
+	},
+	"devDependencies": {
+		"@jlceda/pro-api-types": "^0.4.27",
+		"@types/fs-extra": "^11.0.4",
+		"@types/node": "^22.10.2",
+		"esbuild": "^0.24.2",
+		"fs-extra": "^11.3.0",
+		"ignore": "^7.0.3",
+		"jszip": "^3.10.1",
+		"rimraf": "^6.0.1",
+		"ts-node": "^10.9.2",
+		"typescript": "^5.7.3"
+	}
+}

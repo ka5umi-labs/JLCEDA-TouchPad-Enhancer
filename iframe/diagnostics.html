@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8" />
+<title>触控板增强 · 诊断</title>
+<style>
+	:root { color-scheme: light dark; --bg:#f7f8fa; --fg:#1f2328; --muted:#666e7a; --line:#e3e6ea; --card:#fff; --ok:#1a7f37; --warn:#bf6b00; --bad:#c62828; }
+	@media (prefers-color-scheme: dark) { :root { --bg:#1b1f24; --fg:#e6e9ed; --muted:#9aa4b0; --line:#2d333a; --card:#22272d; } }
+	* { box-sizing: border-box; }
+	body { margin:0; padding:14px 16px; background:var(--bg); color:var(--fg); font:13px/1.55 "Microsoft YaHei","Segoe UI",system-ui,sans-serif; }
+	h1 { font-size:15px; margin:0 0 4px; }
+	.sub { color:var(--muted); font-size:12px; margin-bottom:12px; }
+	.panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; }
+	h2 { font-size:12px; margin:0 0 8px; color:var(--muted); font-weight:600; }
+	.grid { display:grid; grid-template-columns:1fr 1fr; gap:6px 16px; }
+	.kv { display:flex; justify-content:space-between; gap:10px; font-size:12px; }
+	.kv .k { color:var(--muted); }
+	.kv .v { font-variant-numeric:tabular-nums; text-align:right; word-break:break-all; }
+	.verdict { font-weight:600; margin-top:8px; }
+	.verdict.ok { color:var(--ok); } .verdict.warn { color:var(--warn); } .verdict.bad { color:var(--bad); }
+	button { font:inherit; font-size:12px; padding:4px 12px; border-radius:5px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+	textarea { width:100%; height:90px; font:11px/1.5 Consolas,monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px; }
+</style>
+</head>
+<body>
+	<h1>触控板增强 · 诊断</h1>
+	<div class="sub">打开原理图或 PCB，在画布上双指滑动、捏合，这里的计数应该增加。每 0.5 秒刷新一次。</div>
+	<div class="panel">
+		<h2>引擎状态</h2>
+		<div class="grid">
+			<div class="kv"><span class="k">版本</span><span class="v" id="ver">—</span></div>
+			<div class="kv"><span class="k">监听已挂载</span><span class="v" id="att">—</span></div>
+			<div class="kv"><span class="k">收到 wheel</span><span class="v" id="seen">—</span></div>
+			<div class="kv"><span class="k">放行</span><span class="v" id="pass">—</span></div>
+			<div class="kv"><span class="k">接管 平移 / 缩放</span><span class="v" id="handled">—</span></div>
+			<div class="kv"><span class="k">缩放方式</span><span class="v" id="zmode">—</span></div>
+			<div class="kv"><span class="k">派发 拖动步 / 缩放滚轮</span><span class="v" id="emits">—</span></div>
+			<div class="kv"><span class="k">正在拖动</span><span class="v" id="drag">—</span></div>
+			<div class="kv"><span class="k">最近原始事件</span><span class="v" id="delta">—</span></div>
+			<div class="kv"><span class="k">最近命中元素</span><span class="v" id="tgt">—</span></div>
+		</div>
+		<div class="verdict" id="verdict">等待后台页面响应…</div>
+	</div>
+	<div class="panel">
+		<h2>报告</h2>
+		<textarea id="report" readonly></textarea>
+		<div style="margin-top:6px"><button id="copy">复制报告</button></div>
+	</div>
+<script>
+const TOPIC_REQUEST_STATE = 'touchpad_enhancer:request-state';
+const TOPIC_STATE_SNAPSHOT = 'touchpad_enhancer:state-snapshot';
+const $ = (id) => document.getElementById(id);
+let last = null;
+
+function setVerdict(cls, text) {
+	$('verdict').className = 'verdict ' + cls;
+	$('verdict').textContent = text;
+}
+
+function render(s) {
+	last = s;
+	const st = s && s.stats;
+	$('ver').textContent = s.version || '—';
+	$('zmode').textContent = s.zoomMode === 'stepped' ? '分档' : '连续';
+	if (!st) {
+		$('att').textContent = s.enabled ? '否' : '已关闭';
+		for (const id of ['seen', 'pass', 'handled', 'emits', 'drag', 'delta', 'tgt']) $(id).textContent = '—';
+		if (!s.enabled) setVerdict('warn', '扩展已关闭，在菜单里点「开启 / 关闭」打开。');
+		else setVerdict('bad', s.attachError || '引擎没有启动');
+		renderReport();
+		return;
+	}
+	$('att').textContent = st.attached ? '是' : '否';
+	$('seen').textContent = st.seenWheel;
+	$('pass').textContent = st.passedThrough;
+	$('handled').textContent = st.handledPan + ' / ' + st.handledZoom;
+	$('emits').textContent = st.panMoves + ' / ' + st.zoomEmits;
+	$('drag').textContent = st.dragging ? '是' : '否';
+	const d = st.lastDelta;
+	$('delta').textContent = d ? `dx ${d.x.toFixed(2)} dy ${d.y.toFixed(2)} mode ${d.mode}${d.ctrl ? ' ctrl' : ''}` : '—';
+	$('tgt').textContent = st.lastTarget ? st.lastTarget + (st.lastTargetIsCanvas ? '（画布）' : '（非画布）') : '—';
+
+	if (!st.attached) setVerdict('bad', s.attachError || '监听没有挂上');
+	else if (st.seenWheel === 0) setVerdict('warn', '还没收到事件，请在画布上用触控板操作。');
+	else if (st.handledPan + st.handledZoom === 0) setVerdict('warn', '收到了事件但全部放行。看「最近命中元素」：显示非画布时，可在设置里关掉「只在画布上接管」再试。');
+	else if (st.panMoves + st.zoomEmits === 0) setVerdict('bad', '事件已接管，但没有派发出拖动或滚轮。');
+	else setVerdict('ok', '正在工作。如果画布没跟着动，或方向、速度不对，请复制报告发回。');
+	renderReport();
+}
+
+function renderReport() {
+	$('report').value = [
+		'触控板增强 诊断报告',
+		'UA: ' + navigator.userAgent,
+		'结论: ' + $('verdict').textContent,
+		'快照: ' + JSON.stringify(last),
+	].join('\n');
+}
+
+try {
+	eda.sys_MessageBus.subscribe(TOPIC_STATE_SNAPSHOT, render);
+	const poll = () => { try { eda.sys_MessageBus.publish(TOPIC_REQUEST_STATE, { at: Date.now() }); } catch (e) {} };
+	poll();
+	setInterval(poll, 500);
+	setTimeout(() => {
+		if (!last) setVerdict('bad', '后台页面（iframe/hook.html）没有响应，可能没能打开。');
+		renderReport();
+	}, 2000);
+}
+catch (e) {
+	setVerdict('bad', '无法连接扩展（消息总线不可用）：' + e);
+}
+
+$('copy').addEventListener('click', async () => {
+	renderReport();
+	try { await navigator.clipboard.writeText($('report').value); }
+	catch (e) { $('report').select(); document.execCommand('copy'); }
+	$('copy').textContent = '已复制';
+	setTimeout(() => { $('copy').textContent = '复制报告'; }, 1500);
+});
+</script>
+</body>
+</html>
