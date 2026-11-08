@@ -10,7 +10,12 @@ import { DEFAULT_CONFIG, sanitizeConfig } from '../src/core/config';
 import type { ITouchPadConfig } from '../src/core/config';
 import type { IGestureOutput, IPoint } from '../src/core/engine';
 import { TouchPadEngine, ZOOM_STEP_DELTA } from '../src/core/engine';
+import { GestureParser } from '../src/core/gesture';
 import { Smoother1D, smoothingToOmega } from '../src/core/smoothing';
+
+function fakeWheel(deltaX: number, deltaY: number): WheelEvent {
+	return { deltaX, deltaY, deltaMode: 0, ctrlKey: false } as unknown as WheelEvent;
+}
 
 /* ───────────── 测试替身 ───────────── */
 
@@ -302,6 +307,70 @@ describe('生命周期', () => {
 	it('挂载被宿主拒绝时报告失败', () => {
 		const e = new TouchPadEngine(DEFAULT_CONFIG, { panBy() {}, endPan() {}, zoom() {} }, { request() {}, cancel() {} });
 		assert.equal(e.attach({ add: () => undefined, remove() {} }), false);
+	});
+});
+
+/* ───────────── 轴锁定 ───────────── */
+
+describe('轴锁定', () => {
+	/** 每 8ms 一个事件，模拟连续滑动；返回这段时间里解析出的平移量之和 */
+	function swipe(p: GestureParser, t0: number, n: number, dx: number, dy: number) {
+		let sx = 0;
+		let sy = 0;
+		for (let i = 0; i < n; i++) {
+			const r = p.parse(fakeWheel(dx, dy), t0 + i * 8);
+			sx += r.panX;
+			sy += r.panY;
+		}
+		return { sx, sy, end: t0 + n * 8 };
+	}
+	const mk = () => new GestureParser({ ...DEFAULT_CONFIG, axisLock: true });
+
+	it('近乎竖直的滑动锁到竖直，水平抖动被压掉', () => {
+		const p = mk();
+		const r = swipe(p, 0, 20, 0.6, 10.5);
+		assert.equal(p.axis, 'y');
+		assert.ok(Math.abs(r.sx) < 2, `水平残留 ${r.sx}`);
+	});
+
+	it('竖滑中途直接改成横滑，不用停下就能横向移动', () => {
+		const p = mk();
+		const a = swipe(p, 0, 20, 0.3, 10.5);
+		assert.equal(p.axis, 'y');
+		// 事件不断（序列不会重置），立刻转成横滑
+		const b = swipe(p, a.end, 20, 10.5, 0.3);
+		assert.equal(p.axis, 'x');
+		assert.ok(Math.abs(b.sx) > 10.5 * 20 * 0.6, `横向只走了 ${b.sx}`);
+	});
+
+	it('竖滑中途转成斜滑，解锁后两个方向都跟手', () => {
+		const p = mk();
+		const a = swipe(p, 0, 20, 0.3, 10.5);
+		const b = swipe(p, a.end, 20, 8.5, 8.5);
+		assert.equal(p.axis, null);
+		assert.ok(Math.abs(b.sx) > 8.5 * 20 * 0.6, `横向只走了 ${b.sx}`);
+	});
+
+	it('一开始就斜着滑：不锁定', () => {
+		const p = mk();
+		const r = swipe(p, 0, 20, 7.5, 9.5);
+		assert.equal(p.axis, null);
+		assert.ok(Math.abs(r.sx) > 7.5 * 20 * 0.9);
+	});
+
+	it('在临界角度附近不会来回切换（滞回）', () => {
+		const p = mk();
+		swipe(p, 0, 20, 0.3, 10.5);
+		// 比例在进入阈值和退出阈值之间：保持锁定
+		const ratio = DEFAULT_CONFIG.axisLockRatio * 1.2;
+		swipe(p, 160, 30, 10 * ratio, 10);
+		assert.equal(p.axis, 'y');
+	});
+
+	it('关掉轴锁定后什么都不压', () => {
+		const p = new GestureParser({ ...DEFAULT_CONFIG, axisLock: false });
+		const r = swipe(p, 0, 20, 0.6, 10.5);
+		assert.ok(Math.abs(r.sx) > 0.6 * 20 * 0.9);
 	});
 });
 

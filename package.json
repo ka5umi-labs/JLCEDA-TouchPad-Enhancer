@@ -1,7 +1,7 @@
 {
 	"name": "jlceda-touchpad-enhancer",
 	"type": "module",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"description": "嘉立创EDA专业版触控板手势优化扩展 — 平滑双指平移与捏合缩放",
 	"author": "JLCEDA TouchPad Enhancer",
 	"license": "Apache-2.0",

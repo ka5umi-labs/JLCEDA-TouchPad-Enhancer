@@ -6,7 +6,7 @@
 
 1. 打开嘉立创EDA 专业版（桌面客户端）。
 2. 顶部菜单 **设置 → 扩展 → 扩展管理器**。
-3. 卸载旧版本，点 **加载扩展**，选择 `build/dist/jlceda-touchpad-enhancer_v0.4.0.eext`。
+3. 卸载旧版本，点 **加载扩展**，选择 `build/dist/jlceda-touchpad-enhancer_v0.4.1.eext`。
 
 装好后启动即生效。菜单 **触控板增强** 里有：设置、开启 / 关闭、诊断、关于。
 
