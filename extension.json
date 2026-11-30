@@ -10,22 +10,28 @@
 	},
 	"license": "Apache-2.0",
 	"repository": {
-		"type": "extension-store",
-		"url": ""
+		"type": "github",
+		"url": "https://github.com/ka5umi-labs/JLCEDA-TouchPad-Enhancer"
 	},
-	"categories": "Other",
+	"categories": [
+		"Schematic",
+		"PCB",
+		"Other"
+	],
 	"keywords": [
 		"Touchpad",
 		"Gesture",
 		"Pan",
 		"Zoom",
-		"Tool"
+		"Tool",
+		"触控板",
+		"手势"
 	],
 	"images": {
 		"logo": "./images/logo.png"
 	},
-	"homepage": "",
-	"bugs": "",
+	"homepage": "https://github.com/ka5umi-labs/JLCEDA-TouchPad-Enhancer",
+	"bugs": "https://github.com/ka5umi-labs/JLCEDA-TouchPad-Enhancer/issues",
 	"activationEvents": {
 		"onStartupFinished": true
 	},
@@ -79,6 +85,11 @@
 						"id": "openDiagnostics",
 						"title": "诊断",
 						"registerFn": "openDiagnostics"
+					},
+					{
+						"id": "about",
+						"title": "关于",
+						"registerFn": "about"
 					}
 				]
 			}
@@ -102,6 +113,11 @@
 						"id": "openDiagnostics",
 						"title": "诊断",
 						"registerFn": "openDiagnostics"
+					},
+					{
+						"id": "about",
+						"title": "关于",
+						"registerFn": "about"
 					}
 				]
 			}

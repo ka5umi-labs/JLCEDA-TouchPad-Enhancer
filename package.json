@@ -5,6 +5,14 @@
 	"description": "嘉立创EDA专业版触控板手势优化扩展 — 平滑双指平移与捏合缩放",
 	"author": "JLCEDA TouchPad Enhancer",
 	"license": "Apache-2.0",
+	"homepage": "https://github.com/ka5umi-labs/JLCEDA-TouchPad-Enhancer",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/ka5umi-labs/JLCEDA-TouchPad-Enhancer.git"
+	},
+	"bugs": {
+		"url": "https://github.com/ka5umi-labs/JLCEDA-TouchPad-Enhancer/issues"
+	},
 	"engines": {
 		"node": ">=20.17.0"
 	},
@@ -12,7 +20,7 @@
 		"compile": "rimraf ./dist/ && ts-node ./config/esbuild.prod.ts",
 		"build": "npm run compile && ts-node ./build/packaged.ts",
 		"watch": "ts-node ./config/esbuild.prod.ts --watch",
-		"test": "esbuild test/engine.test.ts --bundle --platform=node --format=esm --outfile=.test-build/engine.test.mjs --log-level=warning && esbuild test/frames.test.ts --bundle --platform=node --format=esm --outfile=.test-build/frames.test.mjs --log-level=warning && node --test .test-build/engine.test.mjs .test-build/frames.test.mjs"
+		"test": "esbuild test/engine.test.ts --bundle --platform=node --format=esm --outfile=.test-build/engine.test.mjs --log-level=warning && esbuild test/frames.test.ts --bundle --platform=node --format=esm --outfile=.test-build/frames.test.mjs --log-level=warning && esbuild test/package.test.ts --bundle --platform=node --format=esm --packages=external --outfile=.test-build/package.test.mjs --log-level=warning && node --test .test-build/engine.test.mjs .test-build/frames.test.mjs .test-build/package.test.mjs"
 	},
 	"devDependencies": {
 		"@jlceda/pro-api-types": "^0.4.27",

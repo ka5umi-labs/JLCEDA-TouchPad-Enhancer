@@ -164,8 +164,18 @@ export async function toggleEnabled(): Promise<void> {
 }
 
 export function about(): void {
+	const lines = [
+		`触控板增强 v${extensionConfig.version}`,
+		'',
+		'把触控板双指平移和捏合缩放改为逐帧平滑驱动，替代一格一格的滚轮映射。',
+		'',
+		`开源协议：${extensionConfig.license}`,
+	];
+	if (extensionConfig.homepage) {
+		lines.push(`项目主页：${extensionConfig.homepage}`);
+	}
 	eda.sys_Dialog.showInformationMessage(
-		`触控板增强 v${extensionConfig.version}\n\n把触控板双指平移和捏合缩放改为逐帧平滑驱动，替代一格一格的滚轮映射。`,
+		lines.join('\n'),
 		'关于触控板增强',
 	);
 }
