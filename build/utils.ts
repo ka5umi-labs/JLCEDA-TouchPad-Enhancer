@@ -118,6 +118,32 @@ function normalizeRelPath(relPath: string): string {
 	return relPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
 }
 
+const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)\r\n]+)\)/g;
+const HTML_IMG_SRC_RE = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+
+function extractReadmeImageTargets(markdown: string): Array<string> {
+	const targets: Array<string> = [];
+	for (const match of markdown.matchAll(MD_IMAGE_RE)) {
+		let raw = match[1].trim();
+		if (raw.startsWith('<') && raw.includes('>')) {
+			raw = raw.slice(1, raw.indexOf('>')).trim();
+		}
+		else {
+			raw = raw.split(/\s+/)[0] ?? '';
+		}
+		if (raw) {
+			targets.push(raw);
+		}
+	}
+	for (const match of markdown.matchAll(HTML_IMG_SRC_RE)) {
+		const raw = (match[1] ?? match[2] ?? '').trim();
+		if (raw) {
+			targets.push(raw);
+		}
+	}
+	return targets;
+}
+
 /** 解析 PNG 或 JPEG 图片格式与像素尺寸；非支持格式或损坏文件返回 null */
 export function readImageMeta(buf: Buffer): IImageMeta | null {
 	if (buf.length >= 24 && buf.subarray(0, 8).equals(PNG_SIGNATURE) && buf.toString('ascii', 12, 16) === 'IHDR') {
@@ -290,13 +316,35 @@ export function validateExtensionForMarketplace(
 		}
 	}
 
-	// 5. README.md
+	// 5. README.md 及演示图片/GIF
 	const readmeFull = path.join(rootDir, 'README.md');
 	if (!fileSet.has('README.md') || !fs.existsSync(readmeFull)) {
 		errors.push('打包文件中缺少 README.md（请检查 .edaignore 是否误忽略了 README.md）');
 	}
-	else if (fs.readFileSync(readmeFull, 'utf-8').trim().length === 0) {
-		errors.push('README.md 内容不能为空，需详细说明扩展的功能及使用方法');
+	else {
+		const readmeText = fs.readFileSync(readmeFull, 'utf-8');
+		if (readmeText.trim().length === 0) {
+			errors.push('README.md 内容不能为空，需详细说明扩展的功能及使用方法');
+		}
+		else {
+			const imageTargets = extractReadmeImageTargets(readmeText);
+			if (imageTargets.length === 0) {
+				warnings.push('README.md 中未检测到功能演示图或 GIF，扩展广场审核建议至少包含一张演示图或 GIF');
+			}
+			else {
+				for (const rawTarget of imageTargets) {
+					if (/^(?:https?:|data:)/i.test(rawTarget)) {
+						continue;
+					}
+					const cleanTarget = rawTarget.split(/[?#]/)[0] ?? '';
+					const relTarget = normalizeRelPath(cleanTarget);
+					const fullTarget = path.join(rootDir, relTarget);
+					if (!relTarget || !fileSet.has(relTarget) || !fs.existsSync(fullTarget) || fs.statSync(fullTarget).size === 0) {
+						errors.push(`README.md 引用的演示图片 "${rawTarget}" 未包含在打包文件中或文件为空`);
+					}
+				}
+			}
+		}
 	}
 
 	// 6. CHANGELOG.md

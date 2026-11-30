@@ -59,7 +59,7 @@ function withTempWorkspace(run: (dir: string) => void): void {
 		fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
 		fs.writeFileSync(path.join(dir, 'dist/index.js'), 'export function activate() {}\n', 'utf-8');
 		fs.writeFileSync(path.join(dir, 'images/logo.png'), makePng(512, 512));
-		fs.writeFileSync(path.join(dir, 'README.md'), '# 示例扩展\n\n详细功能与使用说明。\n', 'utf-8');
+		fs.writeFileSync(path.join(dir, 'README.md'), '# 示例扩展\n\n详细功能与使用说明。\n\n![演示](./images/logo.png)\n', 'utf-8');
 		fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '# 更新日志\n\n## [1.0.0]\n- 初始版本\n', 'utf-8');
 		fs.writeFileSync(path.join(dir, 'extension.json'), JSON.stringify(makeValidExtensionConfig(), null, '\t'), 'utf-8');
 		fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo-extension', version: '1.0.0' }), 'utf-8');
@@ -83,7 +83,17 @@ describe('项目打包清单与扩展广场规范校验', () => {
 		const extConfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'extension.json'), 'utf-8')) as Record<string, unknown>;
 		const fileList = getPackageFileList(REPO_ROOT);
 
-		for (const required of ['extension.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'dist/index.js', 'images/logo.png']) {
+		for (const required of [
+			'extension.json',
+			'README.md',
+			'CHANGELOG.md',
+			'LICENSE',
+			'dist/index.js',
+			'images/logo.png',
+			'images/demo.gif',
+			'images/settings-panel.png',
+			'images/diagnostics-panel.png',
+		]) {
 			assert.ok(fileList.includes(required), `打包列表应包含 ${required}`);
 		}
 		for (const ignored of ['.edaignore', 'package.json', 'tsconfig.json']) {
@@ -176,10 +186,28 @@ describe('项目打包清单与扩展广场规范校验', () => {
 			assert.deepEqual(clean.errors, []);
 
 			// 含手机号或本机用户路径应拦截
-			fs.writeFileSync(path.join(dir, 'README.md'), '# 说明\n联系：13812345678\n路径：C:\\Users\\demo\\project\n', 'utf-8');
+			fs.writeFileSync(path.join(dir, 'README.md'), '# 说明\n\n![演示](./images/logo.png)\n\n联系：13812345678\n路径：C:\\Users\\demo\\project\n', 'utf-8');
 			const dirty = validateExtensionForMarketplace(dir, cfg, files);
 			assert.ok(dirty.errors.some((e) => e.includes('电话号码')));
 			assert.ok(dirty.errors.some((e) => e.includes('用户目录路径')));
+		});
+	});
+
+	it('校验 README.md 功能演示图引用存在性与无图警告', () => {
+		withTempWorkspace((dir) => {
+			const cfg = makeValidExtensionConfig();
+			const files = ['extension.json', 'README.md', 'CHANGELOG.md', 'dist/index.js', 'images/logo.png'];
+
+			// 无演示图 -> warning
+			fs.writeFileSync(path.join(dir, 'README.md'), '# 示例扩展\n\n仅文字说明。\n', 'utf-8');
+			const noImg = validateExtensionForMarketplace(dir, cfg, files);
+			assert.deepEqual(noImg.errors, []);
+			assert.ok(noImg.warnings.some((w) => w.includes('功能演示图')));
+
+			// 引用缺失本地图片 -> error
+			fs.writeFileSync(path.join(dir, 'README.md'), '# 示例扩展\n\n![演示](./images/missing.gif)\n', 'utf-8');
+			const missingImg = validateExtensionForMarketplace(dir, cfg, files);
+			assert.ok(missingImg.errors.some((e) => e.includes('missing.gif')));
 		});
 	});
 });
