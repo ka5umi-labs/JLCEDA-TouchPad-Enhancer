@@ -13,9 +13,14 @@ export type ZoomDirectionMode = 'natural' | 'inverted';
 
 export type ZoomMode = 'continuous' | 'stepped';
 
+export type PanButtonMode = 'middle' | 'right';
+
 export interface ITouchPadConfig {
 	/** 总开关 */
 	enabled: boolean;
+	nativeEnabled: boolean;
+	nativeAutoStart: boolean;
+	nativeKey: string;
 
 	/** 双指平移 */
 	panEnabled: boolean;
@@ -25,6 +30,7 @@ export interface ITouchPadConfig {
 	panDirection: PanDirectionMode;
 	panInvertX: boolean;
 	panInvertY: boolean;
+	panButton: PanButtonMode;
 
 	/** 捏合缩放 */
 	zoomEnabled: boolean;
@@ -60,19 +66,23 @@ export interface ITouchPadConfig {
 
 export const DEFAULT_CONFIG: ITouchPadConfig = {
 	enabled: true,
+	nativeEnabled: false,
+	nativeAutoStart: true,
+	nativeKey: '',
 
 	panEnabled: true,
-	panSensitivity: 1.0,
+	panSensitivity: 1.6,
 	panDirection: 'natural',
 	panInvertX: false,
 	panInvertY: false,
+	panButton: 'middle',
 
 	zoomEnabled: true,
 	zoomSensitivity: 1.0,
 	zoomDirection: 'natural',
 	zoomMode: 'continuous',
 
-	smoothing: 0.65,
+	smoothing: 0.20,
 	maxFrameMs: 50,
 
 	axisLock: true,
@@ -98,6 +108,7 @@ const ENUM_VALUES: Partial<Record<keyof ITouchPadConfig, ReadonlyArray<string>>>
 	panDirection: ['natural', 'inverted'],
 	zoomDirection: ['natural', 'inverted'],
 	zoomMode: ['continuous', 'stepped'],
+	panButton: ['middle', 'right'],
 };
 
 /** 把任意来源的对象合并进默认配置，丢弃未知键、错误类型和越界值 */
@@ -118,6 +129,10 @@ export function sanitizeConfig(raw: unknown): ITouchPadConfig {
 			cfg[key] = limit ? Math.min(limit[1], Math.max(limit[0], value)) : value;
 		}
 		else if (typeof def === 'string' && typeof value === 'string') {
+			if (key === 'nativeKey') {
+				cfg[key] = /^[a-f0-9]{32}$/i.test(value.trim()) ? value.trim().toLowerCase() : '';
+				continue;
+			}
 			const allowed = ENUM_VALUES[key];
 			if (!allowed || allowed.includes(value)) {
 				cfg[key] = value;

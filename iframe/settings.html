@@ -151,6 +151,24 @@
 	</section>
 
 	<section>
+		<h2>Windows 原始触点助手（可选）</h2>
+		<div class="row">
+			<label class="label" for="nativeEnabled"><span class="name">使用本机助手</span>
+				<span class="hint">桌面 EDA 自动验证连接。助手离线时使用 JS。</span></label>
+			<input id="nativeEnabled" type="checkbox" />
+		</div>
+		<div class="row">
+			<label class="label" for="nativeAutoStart"><span class="name">离线时启动助手</span>
+				<span class="hint">首次请运行一次助手并允许 EDA 启动。Windows 可能提示确认。</span></label>
+			<input id="nativeAutoStart" type="checkbox" />
+		</div>
+		<button type="button" id="launchHelper">立即启动助手</button>
+		<details class="adv"><summary>手动配对（旧助手或自定义 EDA 域名）</summary>
+			<div class="row"><label class="label" for="nativeKey">配对码（可留空）</label>
+				<input id="nativeKey" type="password" maxlength="32" autocomplete="off" spellcheck="false" /></div>
+		</details>
+	</section>
+	<section>
 		<h2>双指平移</h2>
 		<div class="row">
 			<div class="label">
@@ -228,16 +246,17 @@
 		<h2>手感</h2>
 		<div class="row">
 			<div class="label">
-				<span class="name">平滑度</span>
-				<span class="hint">越高越顺，过高会有拖尾</span>
+				<span class="name">JS 平移平滑度</span>
+				<span class="hint">调节系统滚轮的平滑和拖尾。使用助手时，画布逐帧跟随双指位置。</span>
 			</div>
 			<input type="range" id="smoothing" min="0" max="0.95" step="0.05" />
 			<span class="val" id="smoothingVal"></span>
 		</div>
+		<button type="button" id="tune">使用新版平移手感</button>
 		<div class="row">
 			<div class="label">
 				<span class="name">轴锁定</span>
-				<span class="hint">上下滑动时抑制左右抖动</span>
+				<span class="hint">在 JS 模式下抑制次方向抖动。原始触点始终保留双轴。</span>
 			</div>
 			<label class="switch">
 				<input type="checkbox" id="axisLock" />
@@ -249,6 +268,16 @@
 	<section>
 		<details class="adv">
 			<summary>高级与排查</summary>
+			<div class="row">
+				<div class="label">
+					<span class="name">平移模拟按键</span>
+					<span class="hint">默认使用中键拖动。若 PCB 中键被设为缩放或无效，可改为右键拖动。</span>
+				</div>
+				<select id="panButton">
+					<option value="middle">中键拖动（默认）</option>
+					<option value="right">右键拖动（PCB 兼容）</option>
+				</select>
+			</div>
 			<div class="row">
 				<div class="label">
 					<span class="name">只在画布上接管</span>
@@ -315,16 +344,20 @@ const TOPIC_CONFIG_CHANGED = 'touchpad_enhancer:config-changed';
 
 const DEFAULTS = {
 	enabled: true,
+	nativeEnabled: false,
+	nativeAutoStart: true,
+	nativeKey: '',
 	panEnabled: true,
-	panSensitivity: 1,
+	panSensitivity: 1.6,
 	panDirection: 'natural',
 	panInvertX: false,
 	panInvertY: false,
+	panButton: 'middle',
 	zoomEnabled: true,
 	zoomSensitivity: 1,
 	zoomDirection: 'natural',
 	zoomMode: 'continuous',
-	smoothing: 0.65,
+	smoothing: 0.20,
 	maxFrameMs: 50,
 	axisLock: true,
 	axisLockRatio: 0.35,
@@ -333,9 +366,9 @@ const DEFAULTS = {
 	debug: false,
 };
 
-const BOOL_KEYS = ['enabled','panEnabled','panInvertX','panInvertY','zoomEnabled','axisLock','canvasOnly','mouseWheelPassthrough','debug'];
+const BOOL_KEYS = ['enabled','nativeEnabled','nativeAutoStart','panEnabled','panInvertX','panInvertY','zoomEnabled','axisLock','canvasOnly','mouseWheelPassthrough','debug'];
 const NUM_KEYS = ['panSensitivity','zoomSensitivity','smoothing'];
-const STR_KEYS = ['panDirection','zoomDirection','zoomMode'];
+const STR_KEYS = ['panDirection','zoomDirection','zoomMode','panButton','nativeKey'];
 
 const statusEl = document.getElementById('status');
 
@@ -360,7 +393,9 @@ function loadConfig() {
 	return Object.assign({}, DEFAULTS);
 }
 
+let formConfig;
 function fillForm(cfg) {
+	formConfig = cfg;
 	for (const k of BOOL_KEYS) {
 		const el = document.getElementById(k);
 		if (el) el.checked = !!cfg[k];
@@ -377,7 +412,7 @@ function fillForm(cfg) {
 }
 
 function readForm() {
-	const cfg = Object.assign({}, DEFAULTS);
+	const cfg = Object.assign({}, formConfig);
 	for (const k of BOOL_KEYS) {
 		const el = document.getElementById(k);
 		if (el) cfg[k] = el.checked;
@@ -409,9 +444,17 @@ function updateAllLabels() {
 
 async function save() {
 	const cfg = readForm();
+	cfg.nativeKey = cfg.nativeKey.trim().toLowerCase();
+	if (cfg.nativeEnabled && cfg.nativeKey && !/^[0-9a-f]{32}$/.test(cfg.nativeKey)) {
+		setStatus('请清空配对码以自动验证，或粘贴 32 位配对码', 'warn');
+		return;
+	}
 	try {
 		if (typeof eda !== 'undefined' && eda.sys_Storage) {
-			await eda.sys_Storage.setExtensionUserConfig(STORAGE_KEY, cfg);
+			if (await eda.sys_Storage.setExtensionUserConfig(STORAGE_KEY, cfg) === false) {
+				setStatus('保存失败：EDA 未接受设置', 'warn');
+				return;
+			}
 			// 通知主进程重新读取并应用
 			try { eda.sys_MessageBus.publish(TOPIC_CONFIG_CHANGED, { at: Date.now() }); } catch (e) {}
 			setStatus('已保存并应用', 'ok');
@@ -426,6 +469,17 @@ async function save() {
 }
 
 document.getElementById('save').addEventListener('click', save);
+document.getElementById('launchHelper').addEventListener('click', () => {
+	try {
+		eda.sys_Window.open('jlceda-touchpad://start', '_blank');
+		setStatus('已请求启动。如无响应，先双击助手并允许启动关联。');
+	} catch { setStatus('请从 Windows 启动助手', 'warn'); }
+});
+document.getElementById('tune').addEventListener('click', () => {
+	for (const id of ['panSensitivity', 'smoothing']) document.getElementById(id).value = DEFAULTS[id];
+	updateAllLabels();
+	setStatus('已载入新版平移手感，保存后生效');
+});
 
 document.getElementById('reset').addEventListener('click', () => {
 	fillForm(Object.assign({}, DEFAULTS));

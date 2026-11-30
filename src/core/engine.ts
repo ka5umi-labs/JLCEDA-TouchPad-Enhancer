@@ -49,8 +49,20 @@ export interface IEngineStats {
 	seenWheel: number;
 	handledPan: number;
 	handledZoom: number;
+	rawMoves: number;
+	duplicateWheels: number;
 	/** 因不在画布、鼠标滚轮、手势关闭等原因放行的事件数 */
 	passedThrough: number;
+	passNotCanvas: number;
+	passFormControl: number;
+	passMouseWheel: number;
+	passDisabled: number;
+	rawBeginCount: number;
+	rawRejectedIframe: number;
+	rawRejectedNotCanvas: number;
+	rawRejectedForm: number;
+	interruptCount: number;
+	lastInterruptType: string;
 	/** 派发的拖动移动次数 */
 	panMoves: number;
 	/** 派发的缩放滚轮次数 */
@@ -59,6 +71,9 @@ export interface IEngineStats {
 	lastDelta: { x: number; y: number; mode: number; ctrl: boolean } | null;
 	lastTarget: string;
 	lastTargetIsCanvas: boolean;
+	lastCanvas: string;
+	lastCanvasVia: string;
+	lastStack: string[];
 }
 
 /** 平移输入停止这么久、且平滑器静止后，松开拖动 */
@@ -77,6 +92,39 @@ const MIN_CANVAS_SIZE = 200;
 
 interface ICanvasHit {
 	el: Element;
+	dispatchTarget: Element;
+	via: string;
+}
+
+function emptyStats(attached = false): IEngineStats {
+	return {
+		attached,
+		seenWheel: 0,
+		handledPan: 0,
+		handledZoom: 0,
+		rawMoves: 0,
+		duplicateWheels: 0,
+		passedThrough: 0,
+		passNotCanvas: 0,
+		passFormControl: 0,
+		passMouseWheel: 0,
+		passDisabled: 0,
+		rawBeginCount: 0,
+		rawRejectedIframe: 0,
+		rawRejectedNotCanvas: 0,
+		rawRejectedForm: 0,
+		interruptCount: 0,
+		lastInterruptType: '',
+		panMoves: 0,
+		zoomEmits: 0,
+		dragging: false,
+		lastDelta: null,
+		lastTarget: '',
+		lastTargetIsCanvas: false,
+		lastCanvas: '',
+		lastCanvasVia: '',
+		lastStack: [],
+	};
 }
 
 export class TouchPadEngine<H = unknown> {
@@ -101,20 +149,16 @@ export class TouchPadEngine<H = unknown> {
 	private pointer: IPoint = { x: 0, y: 0 };
 	private target: unknown = null;
 	private zoomAcc = 0;
+	private raw: 'idle' | 'waiting' | 'owned' | 'stale' = 'idle';
+	private rawAt = -Infinity;
+	private rawStart = -Infinity;
+	private rawKind: 'pan' | 'zoom' = 'pan';
+	private pendingRawX = 0;
+	private pendingRawY = 0;
+	private rawTailUntil = -Infinity;
+	private rawTailLimit = -Infinity;
 
-	private stats: IEngineStats = {
-		attached: false,
-		seenWheel: 0,
-		handledPan: 0,
-		handledZoom: 0,
-		passedThrough: 0,
-		panMoves: 0,
-		zoomEmits: 0,
-		dragging: false,
-		lastDelta: null,
-		lastTarget: '',
-		lastTargetIsCanvas: false,
-	};
+	private stats: IEngineStats = emptyStats();
 
 	constructor(cfg: ITouchPadConfig, output: IGestureOutput, scheduler: IFrameScheduler) {
 		this.cfg = cfg;
@@ -124,6 +168,7 @@ export class TouchPadEngine<H = unknown> {
 		this.applyTuning();
 	}
 	public updateConfig(cfg: ITouchPadConfig): void {
+		this.cancelRaw();
 		this.cfg = cfg;
 		this.parser.updateConfig(cfg);
 		this.applyTuning();
@@ -134,7 +179,17 @@ export class TouchPadEngine<H = unknown> {
 	}
 
 	public getStats(): IEngineStats {
-		return { ...this.stats, dragging: this.dragging };
+		return { ...this.stats, dragging: this.dragging, lastStack: [...this.stats.lastStack] };
+	}
+
+	public resetStats(): void {
+		this.stats = emptyStats(this.stats.attached);
+	}
+
+	public recordInterrupt(type: string): void {
+		this.stats.interruptCount++;
+		this.stats.lastInterruptType = type;
+		this.interrupt();
 	}
 
 	public attach(host: IListenerHost<H>): boolean {
@@ -173,10 +228,130 @@ export class TouchPadEngine<H = unknown> {
 
 	/** 立即结束当前的平移/缩放并松开拖动（用户按下真实鼠标、切换窗口时调用） */
 	public interrupt(): void {
+		this.raw = 'idle';
+		this.rawTailUntil = -Infinity;
+		this.rawTailLimit = -Infinity;
 		this.stopLoop();
 		this.releaseDrag();
 		this.pan.reset();
 		this.zoomAcc = 0;
+		this.pendingRawX = this.pendingRawY = 0;
+	}
+
+	/** Latch the real cursor target once. A wheel can supply it if the cursor
+	 * hasn't moved since the extension opened. Synthetic drag coordinates drift. */
+	public beginRaw(at: IPoint | null, target: EventTarget | null): void {
+		if (!this.stats.attached || !this.cfg.enabled) return;
+		this.stats.rawBeginCount++;
+		this.raw = 'waiting';
+		this.rawTailUntil = -Infinity;
+		this.rawStart = this.rawAt = this.now();
+		this.pendingRawX = this.pendingRawY = 0;
+		if (at && target) this.claimRaw(at, target);
+	}
+
+	private recordTargetStats(eventTarget: EventTarget | null, hit: ICanvasHit | null, stack: Element[]): void {
+		this.stats.lastTarget = describe(eventTarget);
+		this.stats.lastTargetIsCanvas = hit !== null;
+		this.stats.lastCanvas = hit ? describe(hit.el) : '';
+		this.stats.lastCanvasVia = hit ? hit.via : 'none';
+		this.stats.lastStack = stack.slice(0, 5).map(describe);
+	}
+
+	private claimRaw(at: IPoint, target: EventTarget): void {
+		const { hit, stack } = resolveCanvas(at, target);
+		this.recordTargetStats(target, hit, stack);
+		if (isFormControl(target)) {
+			this.stats.rawRejectedForm++;
+			this.raw = 'idle';
+			return;
+		}
+		if (isIframeElement(target)) {
+			this.stats.rawRejectedIframe++;
+			this.raw = 'idle';
+			return;
+		}
+		if (this.cfg.canvasOnly && !hit) {
+			this.stats.rawRejectedNotCanvas++;
+			this.raw = 'idle';
+			return;
+		}
+		const bufferedX = this.pendingRawX, bufferedY = this.pendingRawY;
+		this.interrupt();
+		this.parser.resetSequence();
+		this.raw = 'owned';
+		this.rawAt = this.now();
+		this.pointer = at;
+		this.target = hit ? hit.dispatchTarget : target;
+		if ((bufferedX || bufferedY) && this.rawAt - this.rawStart < PAN_END_GAP_MS) {
+			this.rawMotion(this.rawKind, bufferedX, bufferedY);
+		}
+	}
+
+	public rawMotion(kind: 'pan' | 'zoom', x: number, y: number): void {
+		if (this.raw === 'idle') return;
+		this.rawAt = this.now();
+		if (this.raw === 'stale') {
+			this.interrupt();
+			this.parser.resetSequence();
+			this.raw = 'owned';
+		}
+		if (this.raw === 'waiting') {
+			if (this.rawKind !== kind) this.pendingRawX = this.pendingRawY = 0;
+			this.rawKind = kind;
+			this.pendingRawX += x;
+			this.pendingRawY += y;
+			return;
+		}
+		if (kind === 'pan' ? !this.cfg.panEnabled : !this.cfg.zoomEnabled) return;
+		if (this.rawKind !== kind) {
+			this.flushRawFrame();
+			this.releaseDrag();
+			this.zoomAcc = 0;
+		}
+		this.rawKind = kind;
+		this.pendingRawX += x;
+		this.pendingRawY += y;
+		if (kind === 'pan') this.stats.handledPan++;
+		else this.stats.handledZoom++;
+		this.stats.rawMoves++;
+		this.ensureLoop();
+	}
+
+	/** HID deltas already describe contact travel. Draw the latest measured
+	 * position at paint time without adding a wheel spring or rounding it. */
+	private flushRawFrame(): void {
+		const x = this.pendingRawX, y = this.pendingRawY;
+		this.pendingRawX = this.pendingRawY = 0;
+		if (!x && !y) return;
+		if (this.rawKind === 'zoom') {
+			this.zoomAcc += x * this.cfg.zoomSensitivity * (this.cfg.zoomDirection === 'natural' ? 1 : -1);
+			this.flushZoom();
+			return;
+		}
+		const gain = this.cfg.panSensitivity * (this.cfg.panDirection === 'natural' ? 1 : -1);
+		this.output.panBy(x * gain * (this.cfg.panInvertX ? -1 : 1), y * gain * (this.cfg.panInvertY ? -1 : 1),
+			this.pointer, this.target);
+		this.dragging = true;
+		this.stats.panMoves++;
+	}
+
+	public endRaw(): void {
+		if (this.raw === 'owned') {
+			this.stopLoop();
+			this.flushRawFrame();
+			this.releaseDrag();
+			this.zoomAcc = 0;
+			// Windows may keep emitting inertial wheels after lift. Extend the quiet
+			// gap on each duplicate, with an absolute deadline if reports disappear.
+			this.rawTailLimit = this.now() + 2000;
+			this.rawTailUntil = this.now() + GestureParser.SEQUENCE_GAP_MS;
+		}
+		this.raw = 'idle';
+	}
+
+	public cancelRaw(): void {
+		if (this.raw !== 'idle' || this.rawTailUntil !== -Infinity) this.interrupt();
 	}
 
 	private releaseDrag(): void {
@@ -204,27 +379,75 @@ export class TouchPadEngine<H = unknown> {
 		this.stats.seenWheel++;
 		this.stats.lastDelta = { x: e.deltaX, y: e.deltaY, mode: e.deltaMode, ctrl: e.ctrlKey };
 
-		const hit = findCanvas(e);
-		this.stats.lastTarget = describe(e.target);
-		this.stats.lastTargetIsCanvas = hit !== null;
+		const at = { x: e.clientX, y: e.clientY };
+		const eventTarget = resolveEventTarget(e);
+		const { hit, stack } = resolveCanvas(at, eventTarget);
+		this.recordTargetStats(eventTarget, hit, stack);
 
-		if (isFormControl(e.target) || (this.cfg.canvasOnly && !hit)) {
+		if (isFormControl(eventTarget)) {
+			this.cancelRaw();
 			this.stats.passedThrough++;
+			this.stats.passFormControl++;
+			return;
+		}
+		if (this.cfg.canvasOnly && !hit) {
+			this.cancelRaw();
+			this.stats.passedThrough++;
+			this.stats.passNotCanvas++;
 			return;
 		}
 
 		const now = this.now();
+		if ((this.raw === 'owned' || this.raw === 'waiting') && now - this.rawAt > 350) {
+			this.interrupt();
+			// A resting finger pair can also go silent. Let the next real motion
+			// reclaim this target even if the device never sent another begin.
+			this.raw = 'stale';
+			this.pointer = at;
+			this.target = hit ? hit.dispatchTarget : eventTarget;
+		}
+		if (this.raw === 'waiting' && eventTarget) this.claimRaw(at, eventTarget);
+		if (this.raw === 'owned' || now < this.rawTailUntil) {
+			// A fast touchpad stream also produces integral pixel deltas. While
+			// correlated with raw contacts, reserve only conventional wheel ticks.
+			const dy = Math.abs(e.deltaY);
+			const detent = e.deltaMode !== 0 || (e.deltaX === 0 && dy > 0 && (dy % 100 === 0 || dy % 120 === 0));
+			if (detent) {
+				if (this.cfg.mouseWheelPassthrough) {
+					this.stats.passedThrough++;
+					this.stats.passMouseWheel++;
+					return;
+				}
+				this.cancelRaw();
+			}
+			else if (e.ctrlKey ? this.cfg.zoomEnabled : this.cfg.panEnabled) {
+				if (this.raw === 'idle') this.rawTailUntil = Math.min(this.rawTailLimit, now + GestureParser.SEQUENCE_GAP_MS);
+				e.preventDefault();
+				e.stopPropagation();
+				e.stopImmediatePropagation?.();
+				this.stats.duplicateWheels++;
+				return;
+			}
+		}
 		const intent = this.parser.parse(e, now);
 		if (intent.kind === 'passthrough') {
 			this.stats.passedThrough++;
+			if (this.cfg.mouseWheelPassthrough && this.parser.isMouseSequence) {
+				this.stats.passMouseWheel++;
+			}
+			else {
+				this.stats.passDisabled++;
+			}
 			return;
 		}
 
 		e.preventDefault();
 		e.stopPropagation();
+		e.stopImmediatePropagation?.();
 
-		this.pointer = { x: e.clientX, y: e.clientY };
-		this.target = hit ? hit.el : e.target;
+		this.rawTailUntil = -Infinity;
+		this.pointer = at;
+		this.target = hit ? hit.dispatchTarget : eventTarget;
 
 		if (intent.kind === 'pan') {
 			this.stats.handledPan++;
@@ -261,16 +484,7 @@ export class TouchPadEngine<H = unknown> {
 		this.scheduler.cancel();
 	}
 
-	private tick = (): void => {
-		if (!this.looping) {
-			return;
-		}
-		const now = this.now();
-		const dtMs = this.lastFrame === 0 ? 16 : Math.min(now - this.lastFrame, this.cfg.maxFrameMs);
-		this.lastFrame = now;
-		const dt = Math.max(1, dtMs) / 1000;
-
-		// ── 缩放 ──
+	private flushZoom(): void {
 		if (this.cfg.zoomMode === 'stepped') {
 			// 分档：累计到一档才发一次「鼠标滚一格」，余量留给下一帧
 			while (Math.abs(this.zoomAcc) >= ZOOM_STEP_LOG) {
@@ -289,6 +503,20 @@ export class TouchPadEngine<H = unknown> {
 				this.stats.zoomEmits++;
 			}
 		}
+	}
+
+	private tick = (): void => {
+		if (!this.looping) return;
+		if (this.raw === 'owned') {
+			this.looping = false;
+			this.flushRawFrame();
+			return;
+		}
+		const now = this.now();
+		const dtMs = this.lastFrame === 0 ? 16 : Math.min(now - this.lastFrame, this.cfg.maxFrameMs);
+		this.lastFrame = now;
+		const dt = Math.max(1, dtMs) / 1000;
+		this.flushZoom();
 		const zoomPending = this.cfg.zoomMode !== 'stepped' && this.zoomAcc !== 0;
 
 		// ── 平移：平滑后的浮点位移累加，取整后按差值派发拖动 ──
@@ -320,36 +548,257 @@ export class TouchPadEngine<H = unknown> {
 		this.scheduler.request(this.tick);
 	};
 }
-/** 找到事件所在的编辑器画布；找不到返回 null */
-function findCanvas(e: WheelEvent): ICanvasHit | null {
-	const target = e.target as Element | null;
-	if (!target || typeof target.closest !== 'function') {
-		return null;
-	}
-	const direct = target.closest('canvas, svg');
-	if (direct && isLargeEnough(direct)) {
-		return { el: direct };
-	}
-	// 画布上方可能盖着一层透明的交互层：在附近几层祖先里找一块覆盖指针位置的大画布
-	let node: Element | null = target;
-	for (let depth = 0; node && depth < 4; depth++, node = node.parentElement) {
-		const list = node.querySelectorAll?.('canvas');
-		if (!list) {
-			continue;
-		}
-		for (const c of Array.from(list)) {
-			const r = c.getBoundingClientRect();
-			if (r.width >= MIN_CANVAS_SIZE && r.height >= MIN_CANVAS_SIZE
-				&& e.clientX >= r.left && e.clientX <= r.left + r.width
-				&& e.clientY >= r.top && e.clientY <= r.top + r.height) {
-				return { el: c };
+const POPUP_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], [role="tree"]';
+
+function resolveEventTarget(ev: Event): EventTarget | null {
+	if (typeof ev.composedPath === 'function') {
+		const path = ev.composedPath();
+		if (Array.isArray(path)) {
+			for (const item of path) {
+				if (item && typeof (item as Element).tagName === 'string') {
+					return item;
+				}
 			}
+		}
+	}
+	return ev.target;
+}
+
+function closestDeep(start: Element | null, selector: string): Element | null {
+	let cur: Element | null = start;
+	while (cur) {
+		if (typeof cur.closest === 'function') {
+			const found = cur.closest(selector);
+			if (found) {
+				return found;
+			}
+		}
+		const root = typeof cur.getRootNode === 'function' ? cur.getRootNode() : null;
+		if (root && root !== cur && 'host' in root && root.host && typeof (root.host as Element).tagName === 'string') {
+			cur = root.host as Element;
+		}
+		else {
+			return null;
 		}
 	}
 	return null;
 }
 
+function deepElementsFromPoint(doc: Document | null | undefined, at: IPoint): Element[] {
+	if (!doc || typeof doc.elementsFromPoint !== 'function') {
+		return [];
+	}
+	const out: Element[] = [];
+	const seen = new Set<Element>();
+	const visitedRoots = new Set<Document | ShadowRoot>();
+	const visit = (root: Document | ShadowRoot): void => {
+		if (visitedRoots.has(root) || typeof root.elementsFromPoint !== 'function') {
+			return;
+		}
+		visitedRoots.add(root);
+		const list = root.elementsFromPoint(at.x, at.y);
+		if (!Array.isArray(list)) {
+			return;
+		}
+		const isShadow = root !== doc;
+		const host = isShadow ? (root as ShadowRoot).host : null;
+		const hasContains = isShadow && typeof (root as ShadowRoot).contains === 'function';
+		for (const el of list) {
+			if (!el) {
+				continue;
+			}
+			if (isShadow) {
+				if (el === host) {
+					break;
+				}
+				if (hasContains && !(root as ShadowRoot).contains(el)) {
+					continue;
+				}
+			}
+			if (seen.has(el)) {
+				continue;
+			}
+			const sr = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+			if (sr && typeof sr.elementsFromPoint === 'function') {
+				visit(sr);
+			}
+			if (!seen.has(el)) {
+				seen.add(el);
+				out.push(el);
+			}
+		}
+	};
+	visit(doc);
+	return out;
+}
+
+function stepParentOrHost(el: Element): Element | null {
+	if (el.parentElement) {
+		return el.parentElement;
+	}
+	const root: Node | null = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
+	if (root && root !== el && 'host' in root) {
+		const host = (root as ShadowRoot).host;
+		return host && typeof host.tagName === 'string' ? host : null;
+	}
+	return null;
+}
+
+function containsDeep(ancestor: Element, desc: Element): boolean {
+	let cur: Element | null = desc;
+	for (let i = 0; cur && i < 64; i++) {
+		if (cur === ancestor) {
+			return true;
+		}
+		cur = stepParentOrHost(cur);
+	}
+	return false;
+}
+
+function isScrollablePanel(el: Element): boolean {
+	const tag = typeof el.tagName === 'string' ? el.tagName.toLowerCase() : '';
+	if (tag === 'html' || tag === 'body') {
+		return false;
+	}
+	const win = el.ownerDocument?.defaultView;
+	if (!win || typeof win.getComputedStyle !== 'function') {
+		return false;
+	}
+	const style = win.getComputedStyle(el);
+	if (!style) {
+		return false;
+	}
+	const canY = (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay')
+		&& el.scrollHeight > el.clientHeight + 2;
+	const canX = (style.overflowX === 'auto' || style.overflowX === 'scroll' || style.overflowX === 'overlay')
+		&& el.scrollWidth > el.clientWidth + 2;
+	return canY || canX;
+}
+
+function isBlockingElement(el: Element, stack: Element[], idx: number): boolean {
+	const tag = typeof el.tagName === 'string' ? el.tagName.toLowerCase() : '';
+	if (tag === 'iframe' || tag === 'frame' || tag === 'webview') {
+		return true;
+	}
+	if (isFormControl(el)) {
+		return true;
+	}
+	const popup = closestDeep(el, POPUP_SELECTOR);
+	if (popup) {
+		let wrapsLowerCanvas = false;
+		for (let j = idx + 1; j < stack.length; j++) {
+			const lower = stack[j];
+			const lt = typeof lower.tagName === 'string' ? lower.tagName.toLowerCase() : '';
+			if ((lt === 'canvas' || lt === 'svg') && isLargeEnough(lower) && containsDeep(popup, lower)) {
+				wrapsLowerCanvas = true;
+				break;
+			}
+		}
+		if (!wrapsLowerCanvas) {
+			return true;
+		}
+	}
+	return isScrollablePanel(el);
+}
+
+function coversPoint(el: Element, at: IPoint): boolean {
+	if (typeof el.getBoundingClientRect !== 'function') {
+		return false;
+	}
+	const r = el.getBoundingClientRect();
+	return r.width >= MIN_CANVAS_SIZE && r.height >= MIN_CANVAS_SIZE
+		&& at.x >= r.left && at.x <= r.left + r.width
+		&& at.y >= r.top && at.y <= r.top + r.height;
+}
+
+function resolveCanvas(at: IPoint, eventTarget: EventTarget | null): { hit: ICanvasHit | null; stack: Element[] } {
+	const target = eventTarget as Element | null;
+	if (!target || typeof target.closest !== 'function') {
+		return { hit: null, stack: [] };
+	}
+	const stack = deepElementsFromPoint(target.ownerDocument, at);
+	return { hit: findCanvas(at, target, stack), stack };
+}
+
+/** 找到事件所在的编辑器画布；找不到返回 null */
+function findCanvas(at: IPoint, eventTarget: EventTarget | null, stackArg?: Element[]): ICanvasHit | null {
+	const target = eventTarget as Element | null;
+	if (!target || typeof target.closest !== 'function') {
+		return null;
+	}
+	const stack = stackArg ?? deepElementsFromPoint(target.ownerDocument, at);
+	const direct = closestDeep(target, 'canvas, svg');
+	if (direct && isLargeEnough(direct)) {
+		const directTag = typeof direct.tagName === 'string' ? direct.tagName.toLowerCase() : '';
+		if (directTag === 'svg' && stack.length > 0) {
+			const idx = stack.indexOf(direct);
+			const startIdx = idx >= 0 ? idx + 1 : 0;
+			for (let i = startIdx; i < stack.length; i++) {
+				const below = stack[i];
+				const belowTag = typeof below.tagName === 'string' ? below.tagName.toLowerCase() : '';
+				if (belowTag === 'canvas' && coversPoint(below, at)) {
+					return {
+						el: below,
+						dispatchTarget: typeof target.dispatchEvent === 'function' ? target : direct,
+						via: 'svg-over-canvas',
+					};
+				}
+				if (isBlockingElement(below, stack, i)) {
+					break;
+				}
+			}
+		}
+		return { el: direct, dispatchTarget: direct, via: 'direct' };
+	}
+
+	if (stack.length > 0) {
+		for (let i = 0; i < stack.length; i++) {
+			const el = stack[i];
+			const tag = typeof el.tagName === 'string' ? el.tagName.toLowerCase() : '';
+			if ((tag === 'canvas' || tag === 'svg') && coversPoint(el, at)) {
+				return {
+					el,
+					dispatchTarget: typeof target.dispatchEvent === 'function' ? target : el,
+					via: 'stack',
+				};
+			}
+			if (isBlockingElement(el, stack, i)) {
+				return null;
+			}
+		}
+		return null;
+	}
+
+	// 画布上方可能盖着一层透明的交互层：在附近祖先里找一块覆盖指针位置的大画布（无 elementsFromPoint 时的回退）
+	let node: Element | null = target;
+	for (let depth = 0; node && depth < 10; depth++) {
+		const lists = [
+			node.querySelectorAll?.('canvas, svg'),
+			(node as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot?.querySelectorAll?.('canvas, svg'),
+		];
+		for (const list of lists) {
+			if (!list) {
+				continue;
+			}
+			for (const c of Array.from(list)) {
+				if (coversPoint(c, at)) {
+					return {
+						el: c,
+						dispatchTarget: typeof target.dispatchEvent === 'function' ? target : c,
+						via: 'ancestor',
+					};
+				}
+			}
+		}
+		node = stepParentOrHost(node);
+	}
+	return null;
+}
+
 function isLargeEnough(el: Element): boolean {
+	if (typeof el.getBoundingClientRect !== 'function') {
+		return false;
+	}
 	const r = el.getBoundingClientRect();
 	return r.width >= MIN_CANVAS_SIZE && r.height >= MIN_CANVAS_SIZE;
 }
@@ -359,7 +808,19 @@ function isFormControl(t: EventTarget | null): boolean {
 	if (!el || typeof el.closest !== 'function') {
 		return false;
 	}
-	return el.closest('input, textarea, select, [contenteditable="true"], [data-touchpad-passthrough]') !== null;
+	return closestDeep(el, 'input, textarea, select, [contenteditable="true"], [data-touchpad-passthrough]') !== null;
+}
+
+function isIframeElement(t: EventTarget | null): boolean {
+	const el = t as Element | null;
+	if (!el) {
+		return false;
+	}
+	const tag = typeof el.tagName === 'string' ? el.tagName.toLowerCase() : '';
+	if (tag === 'iframe' || tag === 'frame' || tag === 'webview') {
+		return true;
+	}
+	return closestDeep(el, 'iframe, frame, webview') !== null;
 }
 
 function describe(t: EventTarget | null): string {

@@ -14,6 +14,8 @@ export const STORAGE_KEY = 'touchpad_enhancer_config_v1';
 export const TOPIC_CONFIG_CHANGED = 'touchpad_enhancer:config-changed';
 export const TOPIC_REQUEST_STATE = 'touchpad_enhancer:request-state';
 export const TOPIC_STATE_SNAPSHOT = 'touchpad_enhancer:state-snapshot';
+export const TOPIC_RESET_STATS = 'touchpad_enhancer:reset-stats';
+export const TOPIC_RESCAN_FRAMES = 'touchpad_enhancer:rescan-frames';
 
 interface IEdaStorageLike {
 	sys_Storage: {

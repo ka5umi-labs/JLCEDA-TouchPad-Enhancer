@@ -3,7 +3,7 @@
 	"uuid": "6fbd1fce148f4239980478b637668ee8",
 	"displayName": "触控板增强",
 	"description": "优化 Windows 精密触控板在嘉立创EDA中的操作手感：双指平移与捏合缩放改为连续平滑驱动，替代一格一格的滚轮映射。",
-	"version": "0.4.1",
+	"version": "0.6.1",
 	"publisher": "TouchPad Enhancer",
 	"engines": {
 		"eda": "^3.2.0"

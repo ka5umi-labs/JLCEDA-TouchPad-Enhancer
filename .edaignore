@@ -16,5 +16,6 @@
 /.eslintcache
 debug.log
 /test/
+/native/
 /.test-build/
 /README.md

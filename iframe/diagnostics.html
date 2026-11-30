@@ -14,57 +14,138 @@
 	h2 { font-size:12px; margin:0 0 8px; color:var(--muted); font-weight:600; }
 	.grid { display:grid; grid-template-columns:1fr 1fr; gap:6px 16px; }
 	.kv { display:flex; justify-content:space-between; gap:10px; font-size:12px; }
-	.kv .k { color:var(--muted); }
+	.kv.wide { grid-column: 1 / -1; }
+	.kv .k { color:var(--muted); white-space:nowrap; }
 	.kv .v { font-variant-numeric:tabular-nums; text-align:right; word-break:break-all; }
-	.verdict { font-weight:600; margin-top:8px; }
+	.verdict { font-weight:600; margin-top:8px; font-size:12px; }
 	.verdict.ok { color:var(--ok); } .verdict.warn { color:var(--warn); } .verdict.bad { color:var(--bad); }
+	.actions { display:flex; gap:8px; margin-top:6px; align-items:center; }
 	button { font:inherit; font-size:12px; padding:4px 12px; border-radius:5px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
-	textarea { width:100%; height:90px; font:11px/1.5 Consolas,monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px; }
+	button:hover { filter:brightness(.97); }
+	textarea { width:100%; height:104px; font:11px/1.5 Consolas,monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px; }
 </style>
 </head>
 <body>
 	<h1>触控板增强 · 诊断</h1>
-	<div class="sub">打开原理图或 PCB，在画布上双指滑动、捏合，这里的计数应该增加。每 0.5 秒刷新一次。</div>
+	<div class="sub">切换到原理图或 PCB 后，点「重置计数」并在画布上双指滑动、捏合，观察实时状态。每 0.5 秒刷新一次。</div>
 	<div class="panel">
 		<h2>引擎状态</h2>
 		<div class="grid">
 			<div class="kv"><span class="k">版本</span><span class="v" id="ver">—</span></div>
 			<div class="kv"><span class="k">监听已挂载</span><span class="v" id="att">—</span></div>
+			<div class="kv"><span class="k">当前页面</span><span class="v" id="doc">—</span></div>
+			<div class="kv"><span class="k">挂载窗口 / 子框</span><span class="v" id="frames">—</span></div>
 			<div class="kv"><span class="k">收到 wheel</span><span class="v" id="seen">—</span></div>
-			<div class="kv"><span class="k">放行</span><span class="v" id="pass">—</span></div>
+			<div class="kv"><span class="k">原始触点助手</span><span class="v" id="native">—</span></div>
+			<div class="kv"><span class="k">原始位移 / 去重滚轮</span><span class="v" id="raw">—</span></div>
+			<div class="kv"><span class="k">原始拒收 / 中断</span><span class="v" id="rawrej">—</span></div>
+			<div class="kv wide"><span class="k">放行明细</span><span class="v" id="pass">—</span></div>
 			<div class="kv"><span class="k">接管 平移 / 缩放</span><span class="v" id="handled">—</span></div>
 			<div class="kv"><span class="k">缩放方式</span><span class="v" id="zmode">—</span></div>
 			<div class="kv"><span class="k">派发 拖动步 / 缩放滚轮</span><span class="v" id="emits">—</span></div>
 			<div class="kv"><span class="k">正在拖动</span><span class="v" id="drag">—</span></div>
-			<div class="kv"><span class="k">最近原始事件</span><span class="v" id="delta">—</span></div>
-			<div class="kv"><span class="k">最近命中元素</span><span class="v" id="tgt">—</span></div>
+			<div class="kv wide"><span class="k">合成派发</span><span class="v" id="synth">—</span></div>
+			<div class="kv wide"><span class="k">最近原始事件</span><span class="v" id="delta">—</span></div>
+			<div class="kv wide"><span class="k">最近命中元素</span><span class="v" id="tgt">—</span></div>
+			<div class="kv wide"><span class="k">最近命中画布</span><span class="v" id="canvas">—</span></div>
 		</div>
 		<div class="verdict" id="verdict">等待后台页面响应…</div>
 	</div>
 	<div class="panel">
 		<h2>报告</h2>
 		<textarea id="report" readonly></textarea>
-		<div style="margin-top:6px"><button id="copy">复制报告</button></div>
+		<div class="actions">
+			<button id="copy">复制报告</button>
+			<button id="reset">重置计数</button>
+		</div>
 	</div>
 <script>
 const TOPIC_REQUEST_STATE = 'touchpad_enhancer:request-state';
 const TOPIC_STATE_SNAPSHOT = 'touchpad_enhancer:state-snapshot';
+const TOPIC_RESET_STATS = 'touchpad_enhancer:reset-stats';
 const $ = (id) => document.getElementById(id);
 let last = null;
+
+const DOC_TYPES = {
+	'-1': '开始页',
+	'0': '空白页',
+	'1': '原理图',
+	'2': '元件符号',
+	'3': 'PCB',
+	'4': '封装',
+	'5': '工程',
+	'8': '仿真原理图(Ngspice)',
+	'9': '仿真原理图(SimulIDE)',
+	'12': 'PCB 2D预览',
+	'15': 'PCB 3D预览',
+	'26': '面板',
+	'27': '面板 3D预览',
+	'29': '面板库',
+};
+
+function formatDoc(docInfo) {
+	if (!docInfo) return '未知';
+	const label = DOC_TYPES[String(docInfo.documentType)] || ('类型 ' + docInfo.documentType);
+	const suffix = docInfo.tabId ? ' (' + String(docInfo.tabId).slice(-6) + ')' : '';
+	return label + suffix;
+}
+
+function formatFrames(s) {
+	const f = s && s.frames;
+	const picked = s && s.hostPicked ? s.hostPicked : '—';
+	if (!f) return picked;
+	const list = Array.isArray(f.frames) ? f.frames : [];
+	let acc = 0, blocked = 0, webview = 0;
+	for (const item of list) {
+		if (item.note === 'own-extension') continue;
+		if (item.tag === 'webview') webview++;
+		else if (item.accessible) acc++;
+		else blocked++;
+	}
+	const parts = [`${picked} · ${f.attachedWindows} 窗口`];
+	if (acc || blocked || webview) {
+		const detail = [`${acc} 可达`, `${blocked} 隔离`];
+		if (webview) detail.push(`${webview} webview`);
+		parts.push(`子框(${detail.join('/')})`);
+	}
+	return parts.join(' / ');
+}
+
+function formatSynth(s) {
+	const sy = s && s.synth;
+	const btn = (sy && sy.panButton ? sy.panButton : s && s.panButton) === 'right' ? '右键' : '中键';
+	if (!sy) return btn;
+	const prevPan = sy.lastPanPrevented === null || sy.lastPanPrevented === undefined ? '—' : (sy.lastPanPrevented ? '已拦截' : '未拦截');
+	const prevZoom = sy.lastZoomPrevented === null || sy.lastZoomPrevented === undefined ? '—' : (sy.lastZoomPrevented ? '已拦截' : '未拦截');
+	const realm = sy.lastTargetInChildFrame ? '子框' : '宿主';
+	const tgt = sy.lastTarget || '—';
+	return `${btn} · ${realm}(${tgt}) · 平移:${prevPan} · 缩放:${prevZoom}`;
+}
 
 function setVerdict(cls, text) {
 	$('verdict').className = 'verdict ' + cls;
 	$('verdict').textContent = text;
 }
 
+function hasInaccessibleFrame(s) {
+	const list = s && s.frames && Array.isArray(s.frames.frames) ? s.frames.frames : [];
+	return list.some((f) => !f.accessible && f.note !== 'own-extension');
+}
+
 function render(s) {
 	last = s;
 	const st = s && s.stats;
 	$('ver').textContent = s.version || '—';
+	$('doc').textContent = formatDoc(s.docInfo);
+	$('frames').textContent = formatFrames(s);
+	$('native').textContent = s.nativeStatus || '已关闭';
+	$('raw').textContent = st ? st.rawMoves + ' / ' + st.duplicateWheels : '—';
 	$('zmode').textContent = s.zoomMode === 'stepped' ? '分档' : '连续';
+	$('synth').textContent = formatSynth(s);
+
 	if (!st) {
 		$('att').textContent = s.enabled ? '否' : '已关闭';
-		for (const id of ['seen', 'pass', 'handled', 'emits', 'drag', 'delta', 'tgt']) $(id).textContent = '—';
+		for (const id of ['seen', 'rawrej', 'pass', 'handled', 'emits', 'drag', 'delta', 'tgt', 'canvas']) $(id).textContent = '—';
 		if (!s.enabled) setVerdict('warn', '扩展已关闭，在菜单里点「开启 / 关闭」打开。');
 		else setVerdict('bad', s.attachError || '引擎没有启动');
 		renderReport();
@@ -72,19 +153,62 @@ function render(s) {
 	}
 	$('att').textContent = st.attached ? '是' : '否';
 	$('seen').textContent = st.seenWheel;
-	$('pass').textContent = st.passedThrough;
+	const rejIframe = st.rawRejectedIframe ?? 0;
+	const rejOther = (st.rawRejectedNotCanvas ?? 0) + (st.rawRejectedForm ?? 0);
+	const intr = st.interruptCount ?? 0;
+	const intrType = st.lastInterruptType ? `(${st.lastInterruptType})` : '';
+	$('rawrej').textContent = `beg ${st.rawBeginCount ?? 0} · iframe ${rejIframe} · 非画布 ${rejOther} · 中断 ${intr}${intrType}`;
+
+	const pNot = st.passNotCanvas ?? 0;
+	const pForm = st.passFormControl ?? 0;
+	const pMouse = st.passMouseWheel ?? 0;
+	const pDis = st.passDisabled ?? 0;
+	$('pass').textContent = `${st.passedThrough}（非画布 ${pNot} / 表单 ${pForm} / 滚轮 ${pMouse} / 关闭 ${pDis}）`;
+
 	$('handled').textContent = st.handledPan + ' / ' + st.handledZoom;
 	$('emits').textContent = st.panMoves + ' / ' + st.zoomEmits;
 	$('drag').textContent = st.dragging ? '是' : '否';
 	const d = st.lastDelta;
 	$('delta').textContent = d ? `dx ${d.x.toFixed(2)} dy ${d.y.toFixed(2)} mode ${d.mode}${d.ctrl ? ' ctrl' : ''}` : '—';
 	$('tgt').textContent = st.lastTarget ? st.lastTarget + (st.lastTargetIsCanvas ? '（画布）' : '（非画布）') : '—';
+	const via = st.lastCanvasVia ? ` [${st.lastCanvasVia}]` : '';
+	const stack = Array.isArray(st.lastStack) && st.lastStack.length ? ` · 栈: ${st.lastStack.join(' > ')}` : '';
+	$('canvas').textContent = (st.lastCanvas || '—') + via + stack;
 
-	if (!st.attached) setVerdict('bad', s.attachError || '监听没有挂上');
-	else if (st.seenWheel === 0) setVerdict('warn', '还没收到事件，请在画布上用触控板操作。');
-	else if (st.handledPan + st.handledZoom === 0) setVerdict('warn', '收到了事件但全部放行。看「最近命中元素」：显示非画布时，可在设置里关掉「只在画布上接管」再试。');
-	else if (st.panMoves + st.zoomEmits === 0) setVerdict('bad', '事件已接管，但没有派发出拖动或滚轮。');
-	else setVerdict('ok', '正在工作。如果画布没跟着动，或方向、速度不对，请复制报告发回。');
+	if (!st.attached) {
+		setVerdict('bad', s.attachError || '监听没有挂上');
+	}
+	else if (st.seenWheel === 0 && !st.rawMoves) {
+		if (hasInaccessibleFrame(s)) {
+			setVerdict('bad', '未收到事件，且检测到不可访问的子 iframe 或 <webview>（可能隔离了当前页面），请复制报告发回。');
+		}
+		else {
+			setVerdict('warn', '还没收到事件，请在画布上用触控板操作。');
+		}
+	}
+	else if (st.handledPan + st.handledZoom === 0) {
+		if (rejIframe > 0) {
+			setVerdict('warn', '原始触点命中了未穿透的 iframe，请复制报告发回。');
+		}
+		else if (pNot > pMouse && pNot > 0) {
+			setVerdict('warn', '收到了事件但未命中画布（非画布放行）。请看「最近命中元素 / 最近命中画布」，或在设置里关掉「只在画布上接管」再试。');
+		}
+		else if (pMouse > 0) {
+			setVerdict('warn', '收到了滚轮事件但被判定为普通鼠标滚轮并放行。若这是触控板操作，请复制报告发回。');
+		}
+		else {
+			setVerdict('warn', '收到了事件但全部放行。看「最近命中元素」：显示非画布时，可在设置里关掉「只在画布上接管」再试。');
+		}
+	}
+	else if (st.panMoves + st.zoomEmits === 0) {
+		setVerdict('bad', '事件已接管，但没有派发出拖动或滚轮。');
+	}
+	else if (st.panMoves > 0 && (s.panButton || 'middle') !== 'right') {
+		setVerdict('ok', '正在工作。若在 PCB 上双指平移仍无效或触发缩放，请到设置 → 高级与排查把「平移模拟按键」切换为「右键拖动」。');
+	}
+	else {
+		setVerdict('ok', '正在工作。如果画布没跟着动，或方向、速度不对，请复制报告发回。');
+	}
 	renderReport();
 }
 
@@ -92,6 +216,8 @@ function renderReport() {
 	$('report').value = [
 		'触控板增强 诊断报告',
 		'UA: ' + navigator.userAgent,
+		'页面: ' + (last ? formatDoc(last.docInfo) : '—'),
+		'窗口: ' + (last ? formatFrames(last) : '—'),
 		'结论: ' + $('verdict').textContent,
 		'快照: ' + JSON.stringify(last),
 	].join('\n');
@@ -117,6 +243,18 @@ $('copy').addEventListener('click', async () => {
 	catch (e) { $('report').select(); document.execCommand('copy'); }
 	$('copy').textContent = '已复制';
 	setTimeout(() => { $('copy').textContent = '复制报告'; }, 1500);
+});
+
+$('reset').addEventListener('click', () => {
+	try {
+		eda.sys_MessageBus.publish(TOPIC_RESET_STATS, { at: Date.now() });
+		setTimeout(() => {
+			try { eda.sys_MessageBus.publish(TOPIC_REQUEST_STATE, { at: Date.now() }); } catch (e) {}
+		}, 60);
+		$('reset').textContent = '已重置';
+		setTimeout(() => { $('reset').textContent = '重置计数'; }, 1200);
+	}
+	catch (e) {}
 });
 </script>
 </body>

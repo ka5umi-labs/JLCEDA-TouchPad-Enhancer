@@ -51,7 +51,7 @@ export function looksLikeMouseWheel(ev: WheelEvent): boolean {
 		return true;
 	}
 	const dy = Math.abs(ev.deltaY);
-	return ev.deltaX === 0 && dy >= 50 && Number.isInteger(dy);
+	return ev.deltaX === 0 && dy >= 50 && Number.isInteger(dy) && (dy % 100 === 0 || dy % 120 === 0);
 }
 
 export class GestureParser {
@@ -97,6 +97,11 @@ export class GestureParser {
 	/** 当前锁定的轴，供测试和诊断使用 */
 	public get axis(): 'x' | 'y' | null {
 		return this.lockedAxis;
+	}
+
+	/** 当前序列是否被识别为鼠标滚轮 */
+	public get isMouseSequence(): boolean {
+		return this.sequenceIsMouse;
 	}
 
 	/**
@@ -153,6 +158,13 @@ export class GestureParser {
 		if (newSequence) {
 			this.resetAxis();
 			this.sequenceIsMouse = looksLikeMouseWheel(ev);
+		}
+		else if (
+			this.sequenceIsMouse
+			&& ev.deltaMode === 0
+			&& (ev.deltaX !== 0 || !Number.isInteger(ev.deltaY) || (Math.abs(ev.deltaY) > 0 && Math.abs(ev.deltaY) < 50))
+		) {
+			this.sequenceIsMouse = false;
 		}
 		this.lastTime = now;
 
